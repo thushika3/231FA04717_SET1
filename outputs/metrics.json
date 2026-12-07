@@ -1,0 +1,17 @@
+{
+  "models": {
+    "Logistic_Regression": {
+      "accuracy": 0.7,
+      "macro_precision": 0.7021236959761549,
+      "macro_recall": 0.6551169590643274,
+      "macro_f1": 0.673348544111256
+    },
+    "Random_Forest": {
+      "accuracy": 0.6333333333333333,
+      "macro_precision": 0.5901234567901236,
+      "macro_recall": 0.5253654970760234,
+      "macro_f1": 0.5354928296104767
+    }
+  },
+  "best_model": "Logistic_Regression"
+}

@@ -1,0 +1,128 @@
+
+name: MLOps CI-CD
+
+on:
+  push:
+    branches: [main]
+
+  pull_request:
+    branches: [main]
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+
+    runs-on: ubuntu-latest
+
+    env:
+      MPLBACKEND: Agg
+
+    steps:
+
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m pip install -r requirements-api.txt
+          python -m pip install pytest httpx
+
+      - name: Verify project files
+        run: |
+          test -f app.py
+          test -f Dockerfile
+          test -f requirements-api.txt
+          test -f tests/test_api.py
+          test -f tests/test_preprocessing.py
+          test -f tests/test_training.py
+
+      - name: Code validation
+        run: |
+          python -m compileall src eda.py pipeline.py app.py tests
+
+      - name: Preprocessing and training tests
+        run: |
+          python -m pytest tests/test_preprocessing.py tests/test_training.py -v
+
+      - name: Train and save model
+        run: |
+          python -m src.train --no-mlflow
+
+      - name: Model performance validation
+        run: |
+          python - <<'PY'
+          import json
+
+          with open("outputs/metrics.json") as f:
+              report = json.load(f)
+
+          best = report["best_model"]
+          metrics = report["models"][best]
+
+          print("Best Model:", best)
+          print("Accuracy:", metrics["accuracy"])
+          print("Macro Precision:", metrics["macro_precision"])
+          print("Macro Recall:", metrics["macro_recall"])
+          print("Macro F1:", metrics["macro_f1"])
+
+          assert metrics["macro_f1"] >= 0.60, "Model performance below threshold"
+
+          print("Model performance validation PASSED")
+          PY
+
+      - name: API testing
+        run: |
+          python -m pytest tests/test_api.py -v
+
+      - name: Build Docker image
+        run: |
+          docker build -t used-car-api .
+
+      - name: Run Docker container
+        run: |
+          docker run -d --name car-api -p 127.0.0.1:8000:8000 used-car-api
+
+      - name: Test Docker API health
+        run: |
+          curl --fail --retry 10 --retry-connrefused --retry-delay 2 http://127.0.0.1:8000/health
+
+      - name: Test Docker prediction
+        run: |
+          curl --fail --silent --show-error \
+            -X POST http://127.0.0.1:8000/predict \
+            -H "Content-Type: application/json" \
+            -d '{
+              "vehicle_age_years": 7,
+              "kilometers_driven": 59017,
+              "engine_cc": 2200,
+              "owner_type": "first",
+              "fuel_type": "petrol",
+              "transmission": "manual",
+              "service_history": "partial"
+            }'
+
+      - name: Upload trained model and results
+        uses: actions/upload-artifact@v6
+        with:
+          name: trained-model-and-results
+          path: |
+            models/best_model.pkl
+            outputs/
+          if-no-files-found: error
+
+      - name: Docker logs and cleanup
+        if: always()
+        run: |
+          docker logs car-api || true
+          docker rm -f car-api || true
